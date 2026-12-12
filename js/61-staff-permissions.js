@@ -3,7 +3,7 @@
   var PGS = [['inv', '🧾 فاتورة جديدة'], ['ret', '🔁 مرتجع/استبدال'], ['stock', '📦 المخزن'], ['hist', '🗂️ الفواتير'], ['cus', '👥 العملاء'], ['rep', '📊 التقارير'], ['emp', '👨‍💼 الموظفين'], ['set', '⚙️ الإعدادات'], ['pur', '🚚 المشتريات'], ['mer', '🏪 التجار'], ['acc', '📒 المحاسبة'], ['snr', '🔢 تقارير Serial']],
     BASE = { inv: 1, set: 1 }, B = document.body;
   /* العمليات اللي تخص الموظف (من نفس قايمة الأدمن، من غير إدارة الموظفين) */
-  var EXC = { a_restcut: 1, a_dayoff: 1, a_extend: 1 }, LEG = { a_save: 'a_invsave', a_sendnew: 'a_invsave', a_sendold: 'a_invsave' };
+  var EXC = { a_restcut: 1, a_dayoff: 1, a_extend: 1 }, LEG = { a_save: 'a_invsave', a_sendnew: 'a_invsave', a_sendold: 'a_invsave', a_hsend: 'a_sendold', a_hprint: 'a_print' };
   var ALLACT = window.PERM_ACT || [], OPG = (window.PERM_OPG || []).filter(function (g) { return !/الموظفين/.test(g[0]) }).map(function (g) { return [g[0], g[1].filter(function (k) { return !EXC[k] })] }), LB = {}, ACT = [];
   var okKeys = {}; OPG.forEach(function (g) { g[1].forEach(function (k) { okKeys[k] = 1 }) });
   ALLACT.forEach(function (a) { if (okKeys[a[0]]) { LB[a[0]] = a[1]; ACT.push(a) } });
@@ -13,8 +13,10 @@
   function cfg() { try { return window.__stfPerm || (db.set && db.set.stf) || {} } catch (e) { return {} } }
   /* الصفحات: الفاتورة والإعدادات مسموحة إلا لو اتقفلت، والباقي مقفول إلا لو اتفتح. العمليات: مسموحة إلا لو اتقفلت */
   function okPage(c, k) { return BASE[k] ? c[k] !== false : c[k] === true }
-  function okAct(c, k) { if (c[k] != null) return c[k] !== false; return !(LEG[k] && c[LEG[k]] === false) }
+  var DEFOFF = { al_loss: 1 };
+  function okAct(c, k) { if (c[k] != null) return c[k] !== false; if (DEFOFF[k]) return false; return !(LEG[k] && c[LEG[k]] === false) }
   function eff() { var c = cfg(), o = {}; PGS.forEach(function (p) { o[p[0]] = okPage(c, p[0]) }); ACT.forEach(function (a) { o[a[0]] = okAct(c, a[0]) }); return o }
+  window.stfCan = function (k) { return B.classList.contains('inv-staff') && okAct(cfg(), k) };
   window.stfPush = function (a) { try { SY && SY.doc('inv/stfperm').set({ j: JSON.stringify(a), at: Date.now() }) } catch (e) { } };
   var ui = null;
   (function w() {

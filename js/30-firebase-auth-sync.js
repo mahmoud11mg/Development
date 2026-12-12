@@ -105,11 +105,15 @@
         };
       }
 
+      /* يوم الراحة: حساب الموظف/الأدمن بيتقفل في يوم راحته إلا لو المدير سمح له النهارده (offOk = تاريخ اليوم) */
+      function offBlocked(d) { try { return !!d && d.off != null && d.off !== '' && +d.off === new Date().getDay() && d.offOk !== ymd(new Date()) } catch (e) { return false } }
+      window.__offBlocked = offBlocked;
       async function resolveRole() {
         const s = await tmo(M.getDoc(M.doc(M.fs, 'staffIndex', user.uid)), 15000);
         const d = s.exists() ? s.data() : null;
         if (d && d.disabled) return { disabled: true };
         if (d && d.penalty) return { penalty: true, note: d.pnote || '', by: d.pby || '' };
+        if (d && offBlocked(d)) return { dayoff: true };
         if (!d) {
           let okOwner = false;
           if (OWNER_UID) okOwner = user.uid === OWNER_UID;
@@ -179,6 +183,7 @@
         catch (e) { const c = cached(); if (c && c.uid === u.uid) r = c; else { showGate(em(e)); return } }
         if (r.noaccount) { try { await M.signOut(M.auth) } catch (e) { } LS('inv_role', null); LS('inv_login_at', null); user = null; showGate('⛔ الحساب ده مش مسجّل في النظام — اطلب من المدير يضيفك كموظف/أدمن'); return }
         if (r.penalty) { try { await M.signOut(M.auth) } catch (e) { } LS('inv_role', null); LS('inv_login_at', null); user = null; showGate('⛔ حسابك موقوف (عقاب) لحد ما المدير يديك سماحية' + (r.by ? ' — اللي عاقبك: ' + r.by : '') + (r.note ? ' — السبب: ' + r.note : '')); return }
+        if (r.dayoff) { try { await M.signOut(M.auth) } catch (e) { } LS('inv_role', null); LS('inv_login_at', null); user = null; showGate('🛌 النهارده يوم راحتك — الحساب مقفول. لو محتاج تشتغل النهارده اطلب من المدير يسمحلك بالدخول'); return }
         if (r.disabled) { try { await M.signOut(M.auth) } catch (e) { } LS('inv_role', null); LS('inv_login_at', null); user = null; showGate('الحساب ده اتوقف من المدير'); return }
         if (r.owner && r.owner !== u.uid) {
           try {
@@ -271,7 +276,7 @@
       }
       window.empData = async () => {
         if (!M || !user || role !== 'admin' || !owner) return null;
-        if (!stfOk) { try { const ss = await tmo(M.getDocs(M.collection(M.fs, 'shops', owner, 'staff')), 10000); STF = []; ss.forEach(d => { const x = d.data(); STF.push({ id: d.id, name: x.name || '', email: x.email || '', role: x.role === 'admin' ? 'admin' : 'staff', prev: Array.isArray(x.prev) ? x.prev : [], penalty: !!x.penalty, pnote: x.pnote || '', at: x.at || '' }) }) } catch (e) { } }
+        if (!stfOk) { try { const ss = await tmo(M.getDocs(M.collection(M.fs, 'shops', owner, 'staff')), 10000); STF = []; ss.forEach(d => { const x = d.data(); STF.push({ id: d.id, name: x.name || '', email: x.email || '', role: x.role === 'admin' ? 'admin' : 'staff', prev: Array.isArray(x.prev) ? x.prev : [], penalty: !!x.penalty, pnote: x.pnote || '', off: x.off, offOk: x.offOk || '', at: x.at || '' }) }) } catch (e) { } }
         const o = P[owner] || {}, own = owner === user.uid;
         const staff = STF.map(a => ({ ...a, name: a.name || (P[a.id] && P[a.id].name) || '' }));
         return {
@@ -325,6 +330,22 @@
           notify(on ? '⛔ تم إيقاف ' + (a.name || a.email) + ' (عقاب) بواسطة ' + (uname || 'المدير') : '✅ تم إعطاء سماحية لـ ' + (a.name || a.email));
         } catch (e) { notify('⚠ ' + em(e)) }
       }
+      /* يوم الراحة الأسبوعي (off) + سماح المدير بالدخول النهارده (offOk) — بيتكتبوا على سجل الحساب علشان يتفحصوا وقت تسجيل الدخول */
+      async function dayOffWrite(id, f) {
+        if (!M || !owner || !id || id === owner) return false;
+        try {
+          const b = M.writeBatch(M.fs);
+          b.update(M.doc(M.fs, 'staffIndex', id), f); b.update(M.doc(M.fs, 'shops', owner, 'staff', id), f);
+          await tmo(b.commit(), 20000); return true
+        } catch (e) { notify('⚠ ' + em(e)); return false }
+      }
+      window.dayOffFS = {
+        set: (id, off) => dayOffWrite(id, { off: (off === '' || off == null) ? '' : +off, offOk: '' }),
+        allow: async (id, on) => { const ok = await dayOffWrite(id, { offOk: on ? ymd(new Date()) : '' }); if (ok) notify(on ? '✅ تم السماح بالدخول النهارده رغم يوم الراحة' : '⛔ تم سحب السماح — الحساب هيتقفل في يوم الراحة'); return ok },
+        okMap: () => { const m = {}; (STF || []).forEach(x => { m[x.id] = x.offOk || '' }); return m }
+      };
+      /* لو الموظف شغال والنهارده بقى يوم راحته (عدّى منتصف الليل) الحساب بيتقفل */
+      setInterval(() => { try { const o = window.__selfOff; if (o && user && role && !isOwn() && offBlocked(o)) { LS('inv_msg', '🛌 النهارده يوم راحتك — الحساب اتقفل. اطلب من المدير يسمحلك بالدخول لو محتاج تشتغل'); endSession(false) } } catch (e) { } }, 30000);
       /* حذف نهائي: بيتشال من الصفحة والقوائم، والعلامة اللي بتمنعه من الدخول بتفضل */
       async function purgeStaff(id, label) {
         const a0 = STF.find(x => x.id === id) || dLoad().find(x => x.id === id) || {};
@@ -443,7 +464,7 @@ function exitReqCard(id, x) {
       }
       function watchStaff() {
         if (sUnsub || role !== 'admin' || !M || !owner) return;
-        try { sUnsub = M.onSnapshot(M.collection(M.fs, 'shops', owner, 'staff'), s => { STF = []; s.forEach(d => { const x = d.data(); STF.push({ id: d.id, name: x.name || '', email: x.email || '', role: x.role === 'admin' ? 'admin' : 'staff', prev: Array.isArray(x.prev) ? x.prev : [], penalty: !!x.penalty, pnote: x.pnote || '', at: x.at || '' }) }); stfOk = true; window.drawEmpIf && window.drawEmpIf() }, () => { }) } catch (e) { }
+        try { sUnsub = M.onSnapshot(M.collection(M.fs, 'shops', owner, 'staff'), s => { STF = []; s.forEach(d => { const x = d.data(); STF.push({ id: d.id, name: x.name || '', email: x.email || '', role: x.role === 'admin' ? 'admin' : 'staff', prev: Array.isArray(x.prev) ? x.prev : [], penalty: !!x.penalty, pnote: x.pnote || '', off: x.off, offOk: x.offOk || '', at: x.at || '' }) }); stfOk = true; window.drawEmpIf && window.drawEmpIf() }, () => { }) } catch (e) { }
       }
       /* لو المدير غيّر اسم/صلاحية الموظف أو وقف حسابه: الجهاز بيتحدث لوحده */
       function watchSelf() {
@@ -460,6 +481,8 @@ function exitReqCard(id, x) {
               else { clearReq(); beat(); if (r.onNo) { try { r.onNo() } catch (z) { } } toast('❌ ' + (a.by ? a.by + ' ' : '') + 'رفض: ' + r.label + (a.why ? ' — السبب: ' + a.why : '')); try { notify('❌ ' + (a.by || 'المدير') + ' رفض: ' + r.label + (a.why ? ' — السبب: ' + a.why : '')) } catch (z) { } }
             }
             if (d.penalty) { LS('inv_msg', '⛔ حسابك اتوقف (عقاب) لحد ما المدير يديك سماحية' + (d.pby ? ' — اللي عاقبك: ' + d.pby : '') + (d.pnote ? ' — السبب: ' + d.pnote : '')); endSession(false); return }
+            window.__selfOff = { off: d.off, offOk: d.offOk };
+            if (offBlocked(d)) { LS('inv_msg', '🛌 النهارده يوم راحتك — الحساب اتقفل. اطلب من المدير يسمحلك بالدخول لو محتاج تشتغل'); endSession(false); return }
             if ((d.role === 'admin' ? 'admin' : 'staff') !== role) { if (d.role === 'admin' && role === 'staff') LS('inv_promo_live', '1'); LS('inv_role', null); toast('تم تغيير صلاحيتك — جاري إعادة التحميل'); setTimeout(() => location.reload(), 1500); return }
             if (d.name && d.name !== uname) { uname = d.name; window.INV_USER = uname; upSt(); beat() }
           }, () => { })
@@ -790,7 +813,7 @@ function exitReqCard(id, x) {
           const inp = (k, t, ty) => '<label>' + t + '<input data-k="' + k + '" type="' + ty + '" value="' + esc(String(h[k] || '')) + '"' + (own ? '' : ' disabled') + '></label>';
           d.innerHTML = (h.res ? '<b class="low">مستقيل من ' + esc(h.res) + ' — ' + esc(h.why || '') + '</b>' : '') + inp('tel', 'الهاتف', 'tel') + inp('hired', 'تاريخ التعيين', 'date') + '<label>🛌 يوم الراحة الأسبوعي<select data-k="off"' + (cOff ? '' : ' disabled') + '>' + ['بدون', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'].map((n, i) => '<option value="' + (i ? i - 1 : '') + '"' + (String(h.off == null ? '' : h.off) === String(i ? i - 1 : '') ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' + (own ? inp('sal', 'الراتب الشهري', 'number') : '') + (cExt ? '<div><label>تمديد بعد الجلسة الأساسية<input class="xv" type="number" min="1" list="xl" placeholder="اكتب أو اختار"></label><datalist id="xl"><option value="5"><option value="10"><option value="15"><option value="20"><option value="25"><option value="30"></datalist><select class="xu"><option value="60">ساعة</option><option value="1">دقيقة</option></select> <button class="sb" data-x>تمديد</button></div>' : '');
           const rec = () => { db.hr = db.hr || {}; const r = db.hr[id] = db.hr[id] || {}; r.n = nm; return r };
-          d.onchange = e => { const k = e.target.dataset.k; if (!k || !(isOwn() || (k === 'off' && cOff))) return; rec()[k] = e.target.value; save(); AL('✏️ تعديل بيانات الموظف ' + nm) };
+          d.onchange = e => { const k = e.target.dataset.k; if (!k || !(isOwn() || (k === 'off' && cOff))) return; rec()[k] = e.target.value; save(); if (k === 'off') { try { window.dayOffFS && window.dayOffFS.set(id, e.target.value) } catch (z) { } } AL('✏️ تعديل بيانات الموظف ' + nm) };
           d.onclick = e => { e.stopPropagation(); const b = e.target.closest('button'); if (!b || !(isOwn() || (b.hasAttribute('data-x') && cExt))) return; const r = rec();
             if (b.hasAttribute('data-x')) { const v = +d.querySelector('.xv').value, u = d.querySelector('.xu'); if (!(v > 0)) { toast('اكتب مدة التمديد'); return } (r.ext = (r.ext || []).slice(-9)).push({ t: Date.now(), m: v * +u.value }); toast('تم تمديد الجلسة'); AL('⏳ تمديد جلسة ' + nm + ' ' + v + ' ' + u.selectedOptions[0].text) }
             

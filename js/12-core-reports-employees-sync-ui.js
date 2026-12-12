@@ -140,7 +140,7 @@ const DEF_ADDR = 'مغاغة - المنيا - بجوار ..........';
       for (const it of items) { if (!(it.qty > 0)) { toast('الكمية غير صحيحة'); return null } need[it.pid] = (need[it.pid] || 0) + it.qty }
       for (const id in need) { const p = db.products.find(x => x.id == id); if (need[id] > p.qty) { toast(`المتاح من ${p.name} هو ${p.qty} فقط`); return null } }
       const t = totals();
-      const f = { date: $('#date').value || ymd(new Date()), ts: Date.now(), cust, phone: $('#phone').value.trim(), pay: $('#pay').value, items, disc: t.disc, taxp: t.taxp, sub: t.sub, giftV: t.gv, tax: t.tax, total: t.total, paid: ($('#paid').value === '' ? t.total : Math.min(t.total, Math.max(0, +$('#paid').value || 0))), gender: $('#gen').value, war: warDays(), warTxt: warTxt(), note: $('#note').value, addr: $('#addr').value.trim(), gross: t.sub - items.reduce((a, i) => a + i.qty * i.cost, 0), profit: t.net - items.reduce((a, i) => a + i.qty * i.cost, 0) };
+      const f = { date: $('#date').value || ymd(new Date()), ts: Date.now(), cust, phone: $('#phone').value.trim(), pay: $('#pay').value, items, disc: t.disc, taxp: t.taxp, sub: t.sub, giftV: t.gv, tax: t.tax, total: t.total, paid: ($('#paid').value === '' ? t.total : Math.min(t.total, Math.max(0, +$('#paid').value || 0))), gender: $('#gen').value, war: warDays(), warTxt: warTxt(), note: $('#note').value, addr: $('#addr').value.trim(), biz: ($('#biz') ? $('#biz').value.trim() : ''), gross: t.sub - items.reduce((a, i) => a + i.qty * i.cost, 0), profit: t.net - items.reduce((a, i) => a + i.qty * i.cost, 0) };
       const by = window.INV_USER || '', byId = window.INV_UID || '';
       const mk = n => ({ by, byId, no: n, ...f });
       const logs = Object.keys(need).map(id => { const p = db.products.find(x => x.id == id); const e = { t: Date.now(), n: p.name, q: -need[id], w: 'فاتورة' }; return { m: lgMo(e), e } });
@@ -177,37 +177,87 @@ const DEF_ADDR = 'مغاغة - المنيا - بجوار ..........';
     $('#newinv').onclick = newInvoice;
 
     /* PDF + واتساب */
-    function sheet(s) {
-      const th = 'padding:8px;border:1px solid #999;text-align:center';
-      const td = 'padding:8px;border:1px solid #bbb;text-align:center';
-      return `<div style="font-family:Cairo,Tahoma,Arial,sans-serif;direction:rtl;color:#111;background:#fff;padding:40px;width:794px;box-sizing:border-box">
-<div style="display:flex;align-items:center;justify-content:space-between;gap:20px;padding-bottom:14px;border-bottom:3px solid #1f3a68;margin-bottom:16px"><div style="flex:1;line-height:1.9"><div style="font-size:32px;font-weight:700;color:#1f3a68">${esc(SHOP)}</div><div style="font-size:15px;color:#333">العنوان: ${esc(s.addr || db.addr || DEF_ADDR)}</div>${db.shopPhone ? `<div style="font-size:15px;color:#333">للتواصل: <b dir="ltr" style="unicode-bidi:embed">${esc(db.shopPhone)}</b></div>` : ''}</div><img src="${LOGO}" style="width:150px;height:150px;flex:none"></div><h1 style="text-align:center;margin:0 0 16px;font-size:24px">${s.ret ? 'إيصال ' + s.kind + ' (على فاتورة ' + s.ref + ')' : 'فاتورة البيع'}</h1>
-<table style="width:100%;font-size:15px;margin-bottom:16px;border-collapse:collapse"><tr><td style="padding:4px">رقم الفاتورة: <b>${s.no}</b></td><td style="padding:4px">التاريخ: <b>${esc(s.date)}</b>${tmOf(s) ? ' &nbsp;الوقت: <b dir="ltr" style="unicode-bidi:embed">' + tmOf(s) + '</b>' : ''}</td></tr><tr><td style="padding:4px">اسم العميل: <b>${esc(s.cust)}</b></td><td style="padding:4px">رقم الهاتف: <b>${esc(s.phone)}</b></td></tr>${s.ret && s.nopay ? '' : `<tr><td style="padding:4px" colspan="2">${s.ret && s.total < 0 ? 'طريقة الاسترداد' : 'طريقة الدفع'}: <b>${esc(s.pay)}</b></td></tr>`}${warRow(s)}</table>
-<table style="width:100%;border-collapse:collapse;font-size:14px"><tr style="background:#1f3a68;color:#fff">${['م', 'القسم', 'الصنف', 'الكمية', 'سعر الوحدة', 'الإجمالي'].map(h => `<th style="${th}">${h}</th>`).join('')}</tr>
-${s.items.map((i, k) => `<tr><td style="${td}">${k + 1}</td><td style="${td}">${esc(i.sec || (db.products.find(x => x.id == i.pid) || {}).sec || '-')}</td><td style="${td}">${esc(i.name)}</td><td style="${td}">${i.qty}</td><td style="${td}">${i.gift ? 'هدية 🎁' : fm(i.price)}</td><td style="${td}">${i.gift ? 'هدية 🎁' : fm(i.qty * i.price)}</td></tr>`).join('')}</table>
-<div style="width:300px;margin:16px 0 0 auto;font-size:15px">
+    /* الفاتورة: كل الأصناف بالسيريالات بتاعتها — لو الفاتورة كبيرة (مثلاً تاجر اشترى 300 صنف) بتتقسم على صفحات A4 من غير ما يتقطع صف */
+    const SN_RE = /\s—\s(?:SN|Serial):\s*([\s\S]*)$/i;
+    function itemSn(i) {
+      let nm = String(i.name == null ? '' : i.name), sn = i.sn || '';
+      const m = nm.match(SN_RE); if (m) { nm = nm.slice(0, m.index); if (!sn) sn = m[1] }
+      return { nm, l: String(sn || '').split(/[،,\n;]+/).map(x => x.trim()).filter(Boolean) }
+    }
+    const bizOf = s => s.biz || ((window.__merch && window.__merch.of(s.cust, s.phone)) || {}).biz || '';
+    /* فاتورة تاجر: الصفحة الأولى بدون سيريالات، والسيريالات في صفحات تالية منظمة (م / القسم / الصنف / SN) */
+    const merchantInv = s => !s.ret && !!(s.biz || (window.__merch && window.__merch.of(s.cust, s.phone)));
+    function snRows(s) {
+      const td = 'padding:7px;border:1px solid #bbb;text-align:center', out = []; let n = 0;
+      (s.items || []).forEach(i => { const x = itemSn(i), sec = esc(i.sec || (db.products.find(z => z.id == i.pid) || {}).sec || '-'); x.l.forEach(sn => { n++; out.push(`<tr data-r="1" style="page-break-inside:avoid"><td style="${td}">${n}</td><td style="${td}">${sec}</td><td style="${td}">${esc(x.nm)}</td><td style="${td};direction:ltr;font-family:Consolas,Menlo,monospace;font-size:13px">${esc(sn)}</td></tr>`) }) });
+      return out
+    }
+    function itemRows(s) {
+      const th = 'padding:8px;border:1px solid #999;text-align:center', td = 'padding:8px;border:1px solid #bbb;text-align:center', out = [];
+      const sn = 'font-size:11px;color:#333;margin-top:4px;line-height:1.7;direction:ltr;text-align:left;font-family:Consolas,Menlo,monospace;word-break:break-all', mer = merchantInv(s);
+      (s.items || []).forEach((i, k) => {
+        const x = itemSn(i), first = mer ? [] : x.l.slice(0, 12), more = mer ? [] : x.l.slice(12);
+        out.push(`<tr data-r="1" style="page-break-inside:avoid"><td style="${td}">${k + 1}</td><td style="${td}">${esc(i.sec || (db.products.find(z => z.id == i.pid) || {}).sec || '-')}</td><td style="${td}">${esc(x.nm)}${first.length ? `<div style="${sn}">SN: ${first.map(esc).join(' &nbsp;·&nbsp; ')}${more.length ? ' &nbsp;(' + x.l.length + ' Serial — الباقي أسفل)' : ''}</div>` : ''}</td><td style="${td}">${i.qty}</td><td style="${td}">${i.gift ? 'هدية 🎁' : fm(i.price)}</td><td style="${td}">${i.gift ? 'هدية 🎁' : fm(i.qty * i.price)}</td></tr>`);
+        for (let n = 0; n < more.length; n += 48) {
+          const ch = more.slice(n, n + 48);
+          out.push(`<tr data-r="1" style="page-break-inside:avoid"><td colspan="6" style="padding:6px 8px;border:1px solid #bbb;background:#f6f7fa"><div style="font-size:11px;color:#444;margin-bottom:2px;direction:rtl">تابع Serial: ${esc(x.nm)} (${12 + n + 1} – ${12 + n + ch.length} من ${x.l.length})</div><div style="${sn}">${ch.map(esc).join(' &nbsp;·&nbsp; ')}</div></td></tr>`)
+        }
+      });
+      return out
+    }
+    /* o = { rows: [html...], first, last, page, pages } — من غير o بترجع الفاتورة كاملة في صفحة واحدة طويلة (للمعاينة) */
+    function sheet(s, o) {
+      o = o || {}; const full = !o.rows, th = 'padding:8px;border:1px solid #999;text-align:center;color:#fff;background:#1f3a68';
+      const rowsH = (full ? itemRows(s) : o.rows).join(''), showHead = full || o.first, showFoot = full || o.last;
+      const pageStyle = o.rows ? ';height:1123px;overflow:hidden' : '';
+      const strip = (!full && !o.first) ? `<div style="display:flex;justify-content:space-between;font-size:13px;color:#555;border-bottom:2px solid #1f3a68;padding-bottom:6px;margin-bottom:10px"><b>${esc(SHOP)} — ${s.ret ? 'إيصال ' + esc(s.kind || '') : 'فاتورة'} رقم ${s.no}</b><span>صفحة ${o.page} من ${o.pages}</span></div>` : '';
+      const head = showHead ? `<div class="sh-head"><div style="display:flex;align-items:center;justify-content:space-between;gap:20px;padding-bottom:14px;border-bottom:3px solid #1f3a68;margin-bottom:16px"><div style="flex:1;line-height:1.9"><div style="font-size:32px;font-weight:700;color:#1f3a68">${esc(SHOP)}</div><div style="font-size:15px;color:#333">العنوان: ${esc(s.addr || db.addr || DEF_ADDR)}</div>${db.shopPhone ? `<div style="font-size:15px;color:#333">للتواصل: <b dir="ltr" style="unicode-bidi:embed">${esc(db.shopPhone)}</b></div>` : ''}</div><img src="${(db.set && db.set.logoW) || LOGO}" style="width:150px;height:150px;flex:none"></div><h1 style="text-align:center;margin:0 0 16px;font-size:24px">${s.ret ? 'إيصال ' + s.kind + ' (على فاتورة ' + s.ref + ')' : 'فاتورة البيع'}</h1>
+<table style="width:100%;font-size:15px;margin-bottom:16px;border-collapse:collapse"><tr><td style="padding:4px">رقم الفاتورة: <b>${s.no}</b></td><td style="padding:4px">التاريخ: <b>${esc(s.date)}</b>${tmOf(s) ? ' &nbsp;الوقت: <b dir="ltr" style="unicode-bidi:embed">' + tmOf(s) + '</b>' : ''}</td></tr><tr><td style="padding:4px">اسم العميل: <b>${esc(s.cust)}</b></td><td style="padding:4px">رقم الهاتف: <b>${esc(s.phone)}</b></td></tr>${bizOf(s) ? `<tr><td style="padding:4px" colspan="2">اسم المؤسسة / المحل: <b>${esc(bizOf(s))}</b></td></tr>` : ''}${s.ret && s.nopay ? '' : `<tr><td style="padding:4px" colspan="2">${s.ret && s.total < 0 ? 'طريقة الاسترداد' : 'طريقة الدفع'}: <b>${esc(s.pay)}</b></td></tr>`}${warRow(s)}</table>
+</div>` : strip;
+      const tbl = rowsH ? `${o.sn ? '<div style="font-weight:700;margin:4px 0 8px;font-size:16px">🔢 بيان الأرقام التسلسلية (Serial Number)</div>' : ''}<table style="width:100%;border-collapse:collapse;font-size:14px"><tr class="sh-th" style="background:#1f3a68;color:#fff">${(o.sn ? ['م', 'القسم', 'الصنف', 'SN'] : ['م', 'القسم', 'الصنف', 'الكمية', 'سعر الوحدة', 'الإجمالي']).map(h => `<th style="${th}">${h}</th>`).join('')}</tr>${rowsH}</table>` : '';
+      const foot = showFoot ? `<div class="sh-foot"><div style="width:300px;margin:16px 0 0 auto;font-size:15px">
 ${s.ret ? '' : `<div style="display:flex;justify-content:space-between;padding:3px 0"><span>الإجمالي قبل الخصم</span><span>${fm(s.sub)}</span></div>`}
 ${s.ret ? '' : `<div style="display:flex;justify-content:space-between;padding:3px 0"><span>الخصم</span><span>${fm(s.disc)}</span></div>`}
 ${(s.ret && !(s.tax > 0)) ? '' : `<div style="display:flex;justify-content:space-between;padding:3px 0"><span>${s.ret ? 'ضريبة الاستبدال على العميل' : 'الضريبة'} (${s.taxp}%)</span><span>${fm(s.tax)}</span></div>`}
 <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #111;font-weight:700;font-size:18px"><span>${s.ret ? (s.total < 0 ? 'المبلغ المردود للعميل' : s.total > 0 ? 'المبلغ المطلوب من العميل' : 'لا يوجد فرق في السعر') : 'الإجمالي النهائي'}</span><span>${fm(s.ret ? Math.abs(s.total) : s.total)} ج.م</span></div>${s.ret && s.total < 0 && s.off > 0 ? `<div style="display:flex;justify-content:space-between;padding:3px 0"><span>منها سداد من المتبقي على العميل</span><span>${fm(s.off)}</span></div><div style="display:flex;justify-content:space-between;padding:3px 0;font-weight:700"><span>المسلّم للعميل فعلياً</span><span>${fm(-s.total - s.off)} ج.م</span></div>` : ''}${due(s) > 0 ? `<div style="display:flex;justify-content:space-between;padding:3px 0"><span>المدفوع</span><span>${fm(pd(s))}</span></div><div style="display:flex;justify-content:space-between;padding:3px 0;font-weight:700"><span>المتبقي</span><span>${fm(due(s))} ج.م</span></div>` : ''}</div>
-<div style="position:relative;margin-top:70px;font-size:13px;line-height:1.9;white-space:pre-line"><img src="${SEAL}" style="position:absolute;left:20px;top:-80px;width:190px;height:190px;transform:rotate(-10deg);opacity:.9"><b>ملاحظات:</b>
+<div style="position:relative;margin-top:70px;font-size:13px;line-height:1.9;white-space:pre-line"><img src="${(db.set && db.set.sealW) || SEAL}" style="position:absolute;left:20px;top:-80px;width:190px;height:190px;transform:rotate(-10deg);opacity:.9"><b>ملاحظات:</b>
 ${s.ret ? '' : `فترة الضمان: ${esc(s.warTxt || (s.war ? s.war + ' يوم' : 'شهر'))} (من تاريخ الشراء: <span dir="ltr">${esc(s.date)}</span>${tmS(s)})
-`}${esc(s.note)}</div>${sigHtml(s)}${s.gift ? `<div style="margin-top:18px;padding:12px;border:2px dashed #1f3a68;border-radius:10px;text-align:center;font-size:16px;font-weight:700">🎁 مبروك! استحقيت هدية من ${esc(SHOP)} — تقدر تستلمها من المحل</div>` : ''}
-</div>`;
+`}${esc(s.note)}</div>${sigHtml(s)}${s.gift ? `<div style="margin-top:18px;padding:12px;border:2px dashed #1f3a68;border-radius:10px;text-align:center;font-size:16px;font-weight:700">🎁 مبروك! استحقيت هدية من ${esc(SHOP)} — تقدر تستلمها من المحل</div>` : ''}</div>` : '';
+      const snFull = (full && merchantInv(s)) ? (() => { const r = snRows(s); return r.length ? `<div style="font-weight:700;margin:22px 0 8px;font-size:16px">🔢 بيان الأرقام التسلسلية (Serial Number)</div><table style="width:100%;border-collapse:collapse;font-size:14px"><tr style="background:#1f3a68;color:#fff">${['م', 'القسم', 'الصنف', 'SN'].map(h => `<th style="${th}">${h}</th>`).join('')}</tr>${r.join('')}</table>` : '' })() : '';
+      return `<div class="sh-wrap" style="font-family:Cairo,Tahoma,Arial,sans-serif;direction:rtl;color:#111;background:#fff;padding:40px;width:794px;box-sizing:border-box${pageStyle}">${head}${tbl}${foot}${snFull}</div>`;
+    }
+    /* تقسيم الفاتورة على صفحات حسب الارتفاع الحقيقي بعد الرسم */
+    function paginate(s) {
+      const el = $('#sheet'), rows = itemRows(s); el.innerHTML = sheet(s, { rows, first: true, last: true, page: 1, pages: 1 });
+      const q = c => el.querySelector(c), H = n => n ? n.offsetHeight : 0, trs = [...el.querySelectorAll('tr[data-r]')], hs = trs.map(H);
+      const CAP = 1015, head = H(q('.sh-head')), th = H(q('.sh-th')), foot = H(q('.sh-foot')), strip = 34, pages = []; let cur = [], used = head + th, firstPg = true;
+      rows.forEach((r, i) => { if (used + hs[i] > CAP && cur.length) { pages.push({ rows: cur, first: firstPg }); firstPg = false; cur = []; used = strip + th } cur.push(r); used += hs[i] });
+      if (used + foot > CAP && cur.length) { pages.push({ rows: cur, first: firstPg }); pages.push({ rows: [], first: false }) } else pages.push({ rows: cur, first: firstPg });
+      const SP = [], sr = merchantInv(s) ? snRows(s) : [];
+      if (sr.length) {
+        el.innerHTML = sheet(s, { rows: sr, sn: true, first: false, last: false, page: 1, pages: 1 });
+        const sh = [...el.querySelectorAll('tr[data-r]')].map(H), th2 = H(q('.sh-th')), base = strip + th2 + 40; let c2 = [], u2 = base;
+        sr.forEach((r, i) => { if (u2 + sh[i] > CAP && c2.length) { SP.push({ rows: c2, sn: true, first: false }); c2 = []; u2 = base } c2.push(r); u2 += sh[i] });
+        if (c2.length) SP.push({ rows: c2, sn: true, first: false })
+      }
+      const nIt = pages.length, all = pages.concat(SP);
+      all.forEach((p, i) => { p.page = i + 1; p.pages = all.length; p.last = !p.sn && i === nIt - 1 });
+      return all
     }
     async function makePdf(s) {
-      const el = $('#sheet'); el.innerHTML = sheet(s);
-      try { await document.fonts.ready } catch (e) { }
-      const cv = await html2canvas(el, { scale: 2, backgroundColor: '#fff', windowWidth: 794 });
-      const pdf = new window.jspdf.jsPDF('p', 'mm', 'a4');
-      const W = 210, ph = Math.floor(cv.width * 297 / W);
-      for (let y = 0, pg = 0; y < cv.height; y += ph, pg++) {
-        const h = Math.min(ph, cv.height - y), sl = document.createElement('canvas');
-        sl.width = cv.width; sl.height = h; sl.getContext('2d').drawImage(cv, 0, y, cv.width, h, 0, 0, cv.width, h);
-        if (pg) pdf.addPage();
-        pdf.addImage(sl.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, W, h * W / cv.width);
+      const el = $('#sheet'); try { await document.fonts.ready } catch (e) { }
+      /* اللوجو والختم لازم يتحملوا قبل القياس */
+      el.innerHTML = sheet(s, { rows: [], first: true, last: true, page: 1, pages: 1 }); try { await Promise.all([...el.querySelectorAll('img')].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r }))) } catch (e) { }
+      const pages = paginate(s), pdf = new window.jspdf.jsPDF('p', 'mm', 'a4');
+      for (let n = 0; n < pages.length; n++) {
+        if (pages.length > 2) toast('جاري تجهيز صفحة ' + (n + 1) + ' من ' + pages.length + '…');
+        el.innerHTML = sheet(s, pages[n]); try { await Promise.all([...el.querySelectorAll('img')].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r }))) } catch (e) { }
+        const cv = await html2canvas(el, { scale: pages.length > 12 ? 1.6 : 2, backgroundColor: '#fff', windowWidth: 794 });
+        if (n) pdf.addPage();
+        pdf.addImage(cv.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, 210, 297);
+        cv.width = cv.height = 0
       }
-      return pdf.output('blob');
+      return pdf.output('blob')
     }
     function waNum(p) {
       let n = String(p).replace(/\D/g, '');
@@ -378,13 +428,13 @@ $('#st').addEventListener('click', e => { const sg = e.target.closest('[data-sug
     function viewSale(s) {
       const dsc = gp(s) - s.profit;
       $('#vw').innerHTML = `<div class="card"><h2>${s.ret ? s.kind : 'فاتورة'} رقم ${s.no}${s.void ? ' <span class="low">(ملغاة)</span>' : ''} <button class="x" id="vwx" style="float:left">✕ إغلاق</button></h2>
-  <div style="line-height:1.9">العميل: <b>${esc(s.cust)}</b> — الهاتف: ${esc(s.phone || '-')} — التاريخ: ${esc(s.date)} — الدفع: ${esc(s.pay)}${s.by ? ' — الموظف: <b>' + esc(s.by) + '</b>' : ''}</div>
+  <div style="line-height:1.9">العميل: <b>${esc(s.cust)}</b>${s.biz ? ' — 🏪 المؤسسة/المحل: <b>' + esc(s.biz) + '</b>' : ''} — الهاتف: ${esc(s.phone || '-')} — التاريخ: ${esc(s.date)} — الدفع: ${esc(s.pay)}${s.by ? ' — الموظف: <b>' + esc(s.by) + '</b>' : ''}</div>
   <div class="sc"><table><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th>التكلفة</th></tr></thead><tbody>${s.items.map(i => `<tr><td>${esc(i.name)}${i.gift ? ' 🎁 (هدية — قيمتها ' + fm(i.gv) + ')' : ''}</td><td>${i.qty}</td><td>${fm(i.price)}</td><td>${fm(i.qty * i.price)}</td><td>${fm(i.cost)}</td></tr>`).join('')}</tbody></table></div>
   <div class="tot"><span>الإجمالي قبل الخصم</span><span>${fm(s.sub)}</span></div>
   <div class="tot"><span>الخصم</span><span>${fm(s.disc)}</span></div>
   <div class="tot"><span>الضريبة (${s.taxp}%)</span><span>${fm(s.tax)}</span></div>
   <div class="tot f"><span>الإجمالي النهائي</span><span>${fm(s.total)}</span></div>
-  <div class="ci" style="margin-top:10px">🔒 ${gp(s) < 0 ? 'الخسارة' : 'المكسب'} قبل الخصم: <b>${fm(Math.abs(gp(s)))}</b> — الخصم: ${fm(dsc)} — ${s.profit < 0 ? 'الخسارة' : 'المكسب'} بعد الخصم: <b class="${s.profit >= 0 ? 'pos' : 'low'}">${fm(Math.abs(s.profit))}</b></div>${vwx(s)}<button class="btn ok" style="margin-top:10px" data-wa="${s.no}">📲 إرسال للعميل (واتساب)</button></div>`;
+  <div class="ci" style="margin-top:10px">🔒 ${gp(s) < 0 ? 'الخسارة' : 'المكسب'} قبل الخصم: <b>${fm(Math.abs(gp(s)))}</b> — الخصم: ${fm(dsc)} — ${s.profit < 0 ? 'الخسارة' : 'المكسب'} بعد الخصم: <b class="${s.profit >= 0 ? 'pos' : 'low'}">${fm(Math.abs(s.profit))}</b></div>${vwx(s)}<button class="btn ok" style="margin-top:10px" data-wa="${s.no}">📲 إرسال للعميل (واتساب)</button> <button class="btn sec" style="margin-top:10px" data-pr="${s.no}">🖨️ طباعة</button></div>`;
       $('#vw').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     $('#vw').addEventListener('click', e => { if (e.target.id === 'vwx') $('#vw').innerHTML = '' });
@@ -443,6 +493,9 @@ $('#st').addEventListener('click', e => { const sg = e.target.closest('[data-sug
         const s = db.sales.find(x => x.no == vb.dataset.void); if (!s || s.void || s.items.some(i => i.gift)) return; if (s.ret || (s.rets && s.rets.length)) { toast('⛔ مينفعش إلغاء فاتورة عليها مرتجع/استبدال أو إيصال مرتجع — حسابها هيبوظ'); return }
         if (vb.dataset.arm !== '1') { vb.dataset.arm = '1'; vb.textContent = 'اضغط تاني للتأكيد — الكميات هترجع للمخزن'; return }
         s.items.forEach(i => { const p = db.products.find(x => x.id == i.pid); if (p) { p.qty += i.qty; lg(p, i.qty, 'إلغاء فاتورة ' + s.no) } });
+        /* إرجاع السيريالات للمخزن (كانت بتفضل «مباعة» بعد الإلغاء) */
+        db.products.forEach(p => { const bk = (p.sold || []).filter(v => v.inv == s.no); if (!bk.length) return; p.sold = p.sold.filter(v => v.inv != s.no); p.serials = p.serials || []; bk.forEach(v => { if (!p.serials.some(x => String(x).toLowerCase() === String(v.sn).toLowerCase())) p.serials.push(v.sn) }) });
+        (s.sns || []).forEach(z => { if (!z.ret) z.voided = 1 });
         s.void = true; save(); viewSale(s); drawHist(); toast('تم إلغاء الفاتورة وإرجاع الكميات')
       }
     });
@@ -468,7 +521,7 @@ $('#st').addEventListener('click', e => { const sg = e.target.closest('[data-sug
       const S = db.sales.filter(s => !s.void), mon = ymd(new Date()).slice(0, 7), P = db.products;
       const gf = { q: 0, c: 0 }; S.filter(s => !s.ret && s.date.slice(0, 7) === mon).forEach(s => s.items.forEach(i => { if (i.gift) { gf.q += i.qty; gf.c += i.qty * i.cost } })); const sv = P.reduce((a, p) => a + p.qty * p.cost, 0), sp = P.reduce((a, p) => a + p.qty * p.price, 0), debt = S.reduce((a, s) => a + due(s), 0);
       $('#k_stk').innerHTML = `<div><span>قيمة المخزن (تكلفة)</span><b>${fm(sv)}</b></div><div><span>قيمة المخزن (بيع)</span><b>${fm(sp)}</b></div><div><span>ديون العملاء</span><b class="low">${fm(debt)}</b></div><div><span>أصناف ناقصة (≤5)</span><b class="low">${P.filter(p => p.qty <= 5).length}</b></div><div><span>🎁 هدايا الشهر (عدد / تكلفة)</span><b>${gf.q} / ${fm(gf.c)}</b></div>`;
-      const m = {}; S.filter(s => !s.ret && s.date.slice(0, 7) === mon).forEach(s => s.items.forEach(i => { const t = m[i.name] = m[i.name] || { q: 0, v: 0, g: 0 }; t.q += i.qty; t.v += i.qty * i.price; t.g += i.qty * (i.price - i.cost) }));
+      const m = {}; S.filter(s => !s.ret && s.date.slice(0, 7) === mon).forEach(s => s.items.forEach(i => { const nk = itemSn(i).nm, t = m[nk] = m[nk] || { q: 0, v: 0, g: 0 }; t.q += i.qty; t.v += i.qty * i.price; t.g += i.qty * (i.price - i.cost) }));
       $('#t_top').innerHTML = Object.entries(m).sort((a, b) => b[1].q - a[1].q).slice(0, 10).map(([k, t]) => `<tr><td>${esc(k)}</td><td>${t.q}</td><td>${fm(t.v)}</td><td>${fm(t.g)}</td></tr>`).join('') || '<tr><td colspan="4">لا توجد مبيعات</td></tr>'
     }
     const _dr = drawRep; drawRep = function () { _dr(); drawRep2() };
@@ -1034,7 +1087,7 @@ $('#st').addEventListener('click', e => { const sg = e.target.closest('[data-sug
     $('#rsq').addEventListener('input', () => drawRs());
     drawRbox = function () {
       if (!RS) { $('#rbox').innerHTML = ''; return }
-      RS.mode = RS.mode || 'ret'; const s = RS.s, ex = RS.mode === 'exch', st = rStat(s), hist = custHist(s);
+      RS.mode = window.RMODE || RS.mode || 'ret'; const s = RS.s, ex = RS.mode === 'exch', st = rStat(s), hist = custHist(s);
       if (ex) { RS.L.forEach(l => RS.bk[l.pid] = 0); if (!RS.ex.length) RS.ex.push({ sec: '', pid: '', qty: 1 }) } else RS.ex = [];
       const block = ex ? (!st.open ? `⛔ انتهت مدة الاستبدال (${st.days} يوم من الفاتورة — لغاية ${st.end}).` : '') : (st.rt.length >= RETMAX ? '⛔ الفاتورة دي اتعمل عليها مرتجع قبل كده — المرتجع مرة واحدة فقط.' : '');
       const hh = hist.length ? `<div class="ci" style="margin-bottom:10px;border-color:var(--bad)"><b>⚠️ العميل ده عمل قبل كده ${hist.length} عملية مرتجع/استبدال:</b>${hist.slice(-8).reverse().map(r => `<span class="sg">• ${esc(r.date)} — ${esc(r.kind)} على فاتورة ${r.ref} — السبب: ${esc(r.reason || 'غير مسجل')}</span>`).join('')}</div>` : `<div class="ci old" style="margin-bottom:10px">✅ العميل ده ماعملش مرتجع أو استبدال قبل كده.</div>`;
@@ -1042,7 +1095,7 @@ $('#st').addEventListener('click', e => { const sg = e.target.closest('[data-sug
       $('#rbox').innerHTML = `<div class="card"><h2>فاتورة ${s.no} — ${esc(s.cust)} (${esc(s.date)}) <button class="x" id="rcl" style="float:left">✕ إغلاق</button></h2>
   ${hh}
   <div class="ci" style="line-height:1.9;margin-bottom:10px">قبل الخصم: <b>${fm(s.sub)}</b> — الخصم: ${fm(s.disc)} (${dsc}%) — الضريبة: ${fm(s.tax)} — الإجمالي: <b>${fm(s.total)}</b> — المدفوع: ${fm(pd(s))} — المتبقي: <b class="${due(s) > 0 ? 'low' : ''}">${fm(due(s))}</b><br>الضمان: ${esc(s.warTxt || 'غير مسجل')} — الاستبدال متاح لغاية <b>${st.end}</b> — استبدالات سابقة على الفاتورة: <b>${st.ex.length}</b> — مرتجع سابق: <b>${st.rt.length}/${RETMAX}</b></div>
-  <label>نوع العملية<select id="rmode"><option value="ret"${ex ? '' : ' selected'}>↩ مرتجع (مرة واحدة فقط — العميل بياخد اللي دفعه، والخصم بيرجع للمحل)</option><option value="exch"${ex ? ' selected' : ''}>🔁 استبدال (عطل / ضرر — حد أقصى ${EXW} مرات لكل صنف)</option></select></label>
+  <div class="ci" style="margin-bottom:6px">${ex ? `🔁 <b>استبدال</b> — عطل / ضرر — حد أقصى ${EXW} مرات لكل صنف` : `↩ <b>مرتجع</b> — مرة واحدة فقط — العميل بياخد اللي دفعه، والخصم بيرجع للمحل`}</div>
   ${block ? `<div class="ci" style="margin-top:10px;border-color:var(--bad);color:var(--bad)"><b>${block}</b></div>` : ''}
   <label style="margin-top:10px">① السبب (اكتبه الأول — بيتسجل معاه اسم الصنف تلقائيًا)<input id="rnote" value="${esc(RS.note)}" placeholder="${ex ? 'اكتب العطل أو الضرر' : 'اكتب سبب المرتجع'}"></label>
   <h2 style="margin-top:14px">②  ${ex ? 'الصنف المعيب' : 'الأصناف المرتجعة'}</h2>
@@ -1137,7 +1190,7 @@ $('#st').addEventListener('click', e => { const sg = e.target.closest('[data-sug
     function makeImg(s) {
       const p = PQ.catch(() => { }).then(async () => {
         const el = $('#sheet'); el.innerHTML = sheet(s); try { await document.fonts.ready } catch (e) { }
-        const cv = await html2canvas(el, { scale: 1.6, backgroundColor: '#fff', windowWidth: 794 }); return await new Promise(r => cv.toBlob(r, 'image/png'))
+        const sc = Math.max(.4, Math.min(1.6, 14000 / Math.max(1, el.offsetHeight))); const cv = await html2canvas(el, { scale: sc, backgroundColor: '#fff', windowWidth: 794 }); return await new Promise(r => cv.toBlob(r, 'image/png'))
       }); PQ = p; return p
     }
     sendWA = async function (s, btn) {
@@ -1351,7 +1404,7 @@ $('#st').addEventListener('click', e => { const sg = e.target.closest('[data-sug
       (db.gtodo = db.gtodo || []).push(c.no)
     }
     { const _sw = sendWA; sendWA = function (s, b) { if ((db.gtodo || []).includes(s.no)) { db.gtodo = db.gtodo.filter(n => n !== s.no); save() } return _sw(s, b) } }
-    $('#vw').addEventListener('click', e => { const w = e.target.closest('[data-wa]'); if (w) { const x = db.sales.find(y => y.no == w.dataset.wa); if (x) sendWA(x, w) } });
+    $('#vw').addEventListener('click', e => { const w = e.target.closest('[data-wa]'); if (w) { const x = db.sales.find(y => y.no == w.dataset.wa); if (x) sendWA(x, w) } const pr = e.target.closest('[data-pr]'); if (pr) { const x = db.sales.find(y => y.no == pr.dataset.pr); if (x) printInv(x, pr) } });
     document.addEventListener('click', e => { if (e.target.id === 'alrb') { window.ALRO = !window.ALRO; alrChk(); return } const ak = e.target.closest('[data-ack]'); if (ak) { e.stopPropagation(); const a = (window.ALA || [])[+ak.dataset.ack]; if (a) { db.ack[a.k] = a.sg; save() } return } const g = e.target.closest('#alrl [data-go]'); if (g) { e.preventDefault(); goTo(g.dataset.go) } });
     { const _sv2 = save; save = function () { _sv2(); try { alrChk() } catch (e) { } } }
 

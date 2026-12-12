@@ -52,7 +52,8 @@
   /* ===== v7 ===== */
   const mkeys = (n, p) => { const k = [], a = String(n || '').trim().toLowerCase(), d = String(p || '').replace(/\D/g, ''); if (a) k.push('n:' + a); if (d.length >= 8) k.push('p:' + waNum(d)); return k };
   const merchOf = (n, p) => { const m = (db && db.merch) || {}, k = mkeys(n, p).find(x => m[x]); return k ? m[k] : null };
-  function markMerch(c) { let b = null; (c.items || []).forEach(i => { if (i.gift) return; const t = tierOf(+i.qty || 0); if (t && (!b || t.min > b.min)) b = t }); if (!b) return; db.merch = db.merch || {}; mkeys(c.cust, c.phone).forEach(k => { const o = db.merch[k]; if (!o || (o.min || 0) < b.min) db.merch[k] = { n: b.n, min: b.min, t: Date.now() } }) }
+  window.__merch = { of: (n, p) => merchOf(n, p), tier: q => tierOf(q), tiers: () => T0(), keys: mkeys };
+  function markMerch(c) { let b = null; (c.items || []).forEach(i => { if (i.gift) return; const t = tierOf(+i.qty || 0); if (t && (!b || t.min > b.min)) b = t }); if (!b) return; db.merch = db.merch || {}; mkeys(c.cust, c.phone).forEach(k => { const o = db.merch[k]; if (!o || (o.min || 0) < b.min) db.merch[k] = { n: b.n, min: b.min, t: Date.now(), biz: (o && o.biz) || '' }; if (c.biz) db.merch[k].biz = c.biz }) }
   { const _g = giftDone; giftDone = function (c) { try { markMerch(c) } catch (e) { } return _g.apply(this, arguments) } }
   function merchShow() { const o = $('#mbadge'); if (o) o.remove(); const m = merchOf($('#cust').value, $('#phone').value); if (m) $('#cinfo').insertAdjacentHTML('beforeend', '<div id="mbadge" class="ci" style="margin-top:6px;border-color:var(--pr)">🏪 <b>ده تاجر</b> (' + esc(m.n) + ') — متعلّم كتاجر في تعريفه. راجع الخصم والهدية. <span class="sg">(مش بيتكتب في الفاتورة)</span></div>') }
   { const _c = custInfo; custInfo = function () { _c.apply(this, arguments); merchShow() } }
